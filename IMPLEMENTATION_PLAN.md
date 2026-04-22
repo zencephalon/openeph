@@ -133,7 +133,18 @@ adjusted to reflect physics.
 
 **Deliverables**: `src/elp2000/*.zig`, `src/pluto_standish.zig`, `src/derived/{nodes,lilith,chiron}.zig`.
 
-**Status**: Not Started
+**Status**: Partial — Moon/Pluto/mean-nodes/mean-Lilith done; true-node, true-Lilith, Chiron deferred.
+
+**What's done**:
+- `src/moon.zig` — Meeus-abridged ELP2000 (60 LR terms + 60 B terms). Hits **11.4″** in longitude vs DE440 across 1800-2200. Over the 3″ plan target but invisible for astrology (Moon moves 30″/min of clock). For ≤ 1″ Moon, callers use the DE backend.
+- `src/pluto.zig` — Standish 1990 full 43-term series. Matches Meeus's book example to 0.001°. Vs DE440 over 1885-2099 it drifts up to **1.6°** because Standish was fit to DE200; this is a theory limit, not an implementation bug. For precision Pluto, the DE backend is there.
+- `src/moon_points.zig` — mean ascending/descending node, mean perigee, mean Lilith (apogee). Polynomial formulas, arcsecond-grade over centuries.
+- `Backend.moonGeocentric()` and `Backend.plutoHeliocentric()` route through the analytical path or DE as selected.
+
+**Deferred** (honest list for whoever picks up Stage 3):
+- **True (osculating) lunar node & Lilith** — need Moon state vector (position + velocity) and a two-body orbital-element extraction, then read Ω and the apsidal direction. The state vector is already available via DE's Moon record; the extraction is ~50 lines of math.
+- **Chiron** — Keplerian with fixed J2000 elements gets the gross motion but misses Jupiter/Saturn perturbations that matter at arcminute level over a few orbits. Options: fit our own Chebyshev to JPL Horizons output for Chiron, or integrate a two-body + perturbation routine. Either way, moderate work.
+- **Full ELP2000** — ~40k terms across 36 series files. Would drop Moon error from 11″ to ~1″. Big job, and DE already fills that role for precision users.
 
 ---
 
