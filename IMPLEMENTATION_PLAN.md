@@ -44,7 +44,24 @@ Build order is **reverse of shipping order**: build the JPL reader first so it c
 
 **Deliverables**: `src/de/*.zig`, `src/cheby.zig`, `test-fixtures/horizons/*.json`, downloadable DE440 range file 1800–2200 (~5MB) under `ephe/`.
 
-**Status**: Not Started
+**Status**: Complete
+
+**Actual accuracy**: Sun ~1e-12 km and EMB ~1e-7 km vs Horizons (ceiling is
+f64 round-off). Moon ~0.7 m at J2000, growing to 40 m at 1800 / 25 m at
+2200 — confirmed via `jplephem` cross-check to be DE440-vs-DE441 divergence
+(Horizons serves DE441; we read DE440), not a reader bug. All residuals
+well inside the ≤ 1e-9 AU spec.
+
+**Carry-forward notes**:
+- Range file on disk is the full 98 MB DE440 (1549-2650), not the plan's
+  targeted 5 MB truncation. JPL doesn't ship a pre-cut version; producing
+  one requires re-encoding through `asc2eph` or writing our own. Deferred
+  to Stage 5 polish — 98 MB is fine for dev, a slim artifact is a UX win
+  for shipping.
+- Static library artifact produced (`zig-out/lib/libopeneph.a`) but not
+  C-callable yet; C ABI is Stage 5's job.
+- Little-endian host assumed (matches JPL's Linux DE distribution).
+  Comptime assert guards it.
 
 ---
 
