@@ -1,6 +1,9 @@
 zig-out/
 .zig-cache/
 
+# Horizons intermediate CSVs — horizons.json is the committed artifact.
+test-fixtures/horizons/*.raw
+
 # Large binary ephemeris artifacts — not committed, downloaded/built locally.
 # See docs for provenance. Tests that depend on them are gated behind a
 # presence check so CI without data still passes.

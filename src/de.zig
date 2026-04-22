@@ -6,6 +6,11 @@ pub const format = @import("de/format.zig");
 pub const header = @import("de/header.zig");
 pub const reader = @import("de/reader.zig");
 
+// Horizons fixture test lives in its own file — pulled in by refAllDecls.
+comptime {
+    _ = @import("de/horizons_test.zig");
+}
+
 pub const Body = format.Body;
 pub const Header = format.Header;
 pub const IPTEntry = format.IPTEntry;
