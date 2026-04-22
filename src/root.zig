@@ -3,6 +3,7 @@
 //! Public API surface. See IMPLEMENTATION_PLAN.md for staging and scope.
 
 pub const cheby = @import("cheby.zig");
+pub const de = @import("de.zig");
 
 test {
     // Pull in tests from all submodules so `zig build test` exercises them.
