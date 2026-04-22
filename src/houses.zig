@@ -70,6 +70,17 @@ pub const System = enum {
     /// 'K' — like Placidus but uses the MC's semi-diurnal arc for all
     /// intermediate cusps (non-iterative). Same polar limitation.
     koch,
+    /// 'R' — divides the celestial equator into 12 equal 30° arcs
+    /// starting at RAMC; each cusp is where the great circle through
+    /// the north/south horizon points and that equator point meets the
+    /// ecliptic. Defined at all non-polar latitudes.
+    regiomontanus,
+    /// 'C' — divides the prime vertical (the great circle through
+    /// zenith, east, nadir, west) into 12 equal 30° arcs; each cusp
+    /// is where the corresponding great circle through the north/south
+    /// horizon points meets the ecliptic. Defined at all non-polar
+    /// latitudes.
+    campanus,
 };
 
 pub const Houses = struct {
@@ -120,6 +131,8 @@ pub fn compute(
         .porphyry => porphyry(asc, mc),
         .placidus => try placidus(armc, geo_lat_rad, epsilon, asc, mc),
         .koch => try koch(armc, geo_lat_rad, epsilon, asc, mc),
+        .regiomontanus => regiomontanus(armc, geo_lat_rad, epsilon),
+        .campanus => campanus(armc, geo_lat_rad, epsilon),
     };
 
     return .{
@@ -322,6 +335,77 @@ fn koch(armc: f64, lat: f64, eps: f64, asc: f64, mc_val: f64) Error![12]f64 {
     cusps[7] = wrapRad(c2 + pi);
     cusps[8] = wrapRad(c3 + pi);
 
+    return cusps;
+}
+
+// ---------------------------------------------------------------------------
+// Regiomontanus + Campanus: great-circle subdivision through N/S horizon.
+//
+// Both systems build each cusp's great circle from three points: the
+// north horizon point, the south horizon point (antipodal to N_h), and
+// a "reference point" that varies by system. The cusp is where that
+// great circle intersects the ecliptic under β = 0.
+//
+// **Regiomontanus**: reference = point on celestial equator at
+// α = RAMC + k·30° (k = 0..11). Corner cusps (k=0, 3, 6, 9) reduce
+// exactly to MC, ASC, IC, DSC; derived from the same ecliptic-intersection
+// identity that gives the ASC formula.
+//   λ_k = atan2(sin α, cos α · cos ε − tan φ · sin H · sin ε)
+// with H = α − RAMC = k·π/6.
+//
+// **Campanus**: reference = point on the prime vertical at γ = k·30°,
+// with γ = 0 at zenith (so cusp 10 = MC), γ = π/2 at east horizon
+// (cusp 1 = ASC). Derived from (N_h × P(γ)) · E(λ) = 0 where
+// P(γ) = sin γ · E_eq + cos γ · U_eq in the equatorial frame:
+//   num   = cos γ · sin θ + sin γ · cos φ · cos θ
+//   denom = cos ε · (cos γ · cos θ − sin γ · cos φ · sin θ)
+//           − sin γ · sin φ · sin ε
+//   λ_k = atan2(num, denom)
+//
+// Both systems are defined at all sub-polar latitudes — no arccos of a
+// value outside [-1, 1] anywhere, and quadrant handling falls out of
+// atan2. So these are the "always works" fallbacks when Placidus/Koch
+// error out above the polar circle.
+// ---------------------------------------------------------------------------
+
+/// House-number (1..12) → k-index (0..11) for the systems that use a
+/// 30° equatorial/PV step from MC: cusp 10 → k=0, cusp 1 → k=3, etc.
+fn kForHouse(house_number: usize) usize {
+    return (house_number + 2) % 12;
+}
+
+fn regiomontanus(armc: f64, lat: f64, eps: f64) [12]f64 {
+    const pi = std.math.pi;
+    var cusps: [12]f64 = undefined;
+    for (0..12) |idx| {
+        const k: f64 = @floatFromInt(kForHouse(idx + 1));
+        const alpha = armc + k * pi / 6.0;
+        const H = k * pi / 6.0;
+        const num = @sin(alpha);
+        const denom = @cos(alpha) * @cos(eps) - @tan(lat) * @sin(H) * @sin(eps);
+        cusps[idx] = wrapRad(std.math.atan2(num, denom));
+    }
+    return cusps;
+}
+
+fn campanus(armc: f64, lat: f64, eps: f64) [12]f64 {
+    const pi = std.math.pi;
+    var cusps: [12]f64 = undefined;
+    const cos_lat = @cos(lat);
+    const sin_lat = @sin(lat);
+    const cos_eps = @cos(eps);
+    const sin_eps = @sin(eps);
+    const sin_armc = @sin(armc);
+    const cos_armc = @cos(armc);
+    for (0..12) |idx| {
+        const k: f64 = @floatFromInt(kForHouse(idx + 1));
+        const gamma = k * pi / 6.0;
+        const cg = @cos(gamma);
+        const sg = @sin(gamma);
+        const num = cg * sin_armc + sg * cos_lat * cos_armc;
+        const denom = cos_eps * (cg * cos_armc - sg * cos_lat * sin_armc) - sg * sin_lat * sin_eps;
+        cusps[idx] = wrapRad(std.math.atan2(num, denom));
+    }
     return cusps;
 }
 
@@ -646,6 +730,116 @@ test "compute placidus at 40°N, various RAMCs — basic sanity" {
         _ = h;
         _ = &last_mc; // suppress unused — purpose here is "doesn't crash / error"
     }
+}
+
+test "compute regiomontanus: matches Python oracle at J2000 Greenwich" {
+    const jd: f64 = 2451545.0;
+    const lat = 51.4779 * rad_per_deg;
+    const eps = transforms.meanObliquity(jd);
+    const h = try compute(.regiomontanus, jd, lat, 0, eps);
+
+    const expected_deg = [_]f64{
+        24.2762, 67.7612, 86.5378, 99.6142, 114.4250, 142.2473,
+        204.2762, 247.7612, 266.5378, 279.6142, 294.4250, 322.2473,
+    };
+    for (h.cusps, expected_deg, 0..) |got, want, i| {
+        testing.expectApproxEqAbs(want, got * deg_per_rad, 0.001) catch |e| {
+            std.debug.print("  Regiomontanus cusp {} mismatch: got {d:.4}° want {d:.4}°\n", .{ i + 1, got * deg_per_rad, want });
+            return e;
+        };
+    }
+}
+
+test "compute regiomontanus: within 1' of Swiss Ephemeris" {
+    const jd: f64 = 2451545.0;
+    const lat = 51.4779 * rad_per_deg;
+    const eps = transforms.meanObliquity(jd);
+    const h = try compute(.regiomontanus, jd, lat, 0, eps);
+
+    const se_deg = [_]f64{
+        24.2662, 67.7542, 86.5332, 99.6111, 114.4226, 142.2437,
+        204.2662, 247.7542, 266.5332, 279.6111, 294.4226, 322.2437,
+    };
+    for (h.cusps, se_deg, 0..) |got, want, i| {
+        const diff = @abs(got * deg_per_rad - want) * 60.0;
+        testing.expect(diff < 1.0) catch |e| {
+            std.debug.print("  Regio cusp {} vs SE: {d:.4}° vs {d:.4}° (Δ = {d:.2}′)\n", .{ i + 1, got * deg_per_rad, want, diff });
+            return e;
+        };
+    }
+}
+
+test "compute campanus: matches Python oracle at J2000 Greenwich" {
+    const jd: f64 = 2451545.0;
+    const lat = 51.4779 * rad_per_deg;
+    const eps = transforms.meanObliquity(jd);
+    const h = try compute(.campanus, jd, lat, 0, eps);
+
+    const expected_deg = [_]f64{
+        24.2762, 77.2110, 91.1923, 99.6142, 108.7320, 127.3415,
+        204.2762, 257.2110, 271.1923, 279.6142, 288.7320, 307.3415,
+    };
+    for (h.cusps, expected_deg, 0..) |got, want, i| {
+        testing.expectApproxEqAbs(want, got * deg_per_rad, 0.001) catch |e| {
+            std.debug.print("  Campanus cusp {} mismatch: got {d:.4}° want {d:.4}°\n", .{ i + 1, got * deg_per_rad, want });
+            return e;
+        };
+    }
+}
+
+test "compute campanus: within 1' of Swiss Ephemeris" {
+    const jd: f64 = 2451545.0;
+    const lat = 51.4779 * rad_per_deg;
+    const eps = transforms.meanObliquity(jd);
+    const h = try compute(.campanus, jd, lat, 0, eps);
+
+    const se_deg = [_]f64{
+        24.2662, 77.2053, 91.1883, 99.6111, 108.7295, 127.3390,
+        204.2662, 257.2053, 271.1883, 279.6111, 288.7295, 307.3390,
+    };
+    for (h.cusps, se_deg, 0..) |got, want, i| {
+        const diff = @abs(got * deg_per_rad - want) * 60.0;
+        testing.expect(diff < 1.0) catch |e| {
+            std.debug.print("  Campanus cusp {} vs SE: {d:.4}° vs {d:.4}° (Δ = {d:.2}′)\n", .{ i + 1, got * deg_per_rad, want, diff });
+            return e;
+        };
+    }
+}
+
+test "regiomontanus and campanus: corner cusps exactly match MC/ASC/IC/DSC" {
+    // The derivations should reduce to MC/ASC/IC/DSC at the four corners.
+    // Numerical check to machine precision.
+    const jd: f64 = 2451545.0;
+    const lat = 40.0 * rad_per_deg;
+    const eps = transforms.meanObliquity(jd);
+    const armc = sidereal.lmst(jd, 0);
+
+    const expected_mc = midheaven(armc, eps);
+    const expected_asc = ascendant(armc, lat, eps);
+    const expected_ic = wrapRad(expected_mc + std.math.pi);
+    const expected_dsc = wrapRad(expected_asc + std.math.pi);
+
+    inline for (.{ System.regiomontanus, System.campanus }) |sys| {
+        const h = try compute(sys, jd, lat, 0, eps);
+        try testing.expectApproxEqAbs(expected_asc, h.cusps[0], 1.0e-12);
+        try testing.expectApproxEqAbs(expected_ic, h.cusps[3], 1.0e-12);
+        try testing.expectApproxEqAbs(expected_dsc, h.cusps[6], 1.0e-12);
+        try testing.expectApproxEqAbs(expected_mc, h.cusps[9], 1.0e-12);
+    }
+}
+
+test "regiomontanus works at polar latitude where placidus fails" {
+    // 80°N — Placidus rejects. Regiomontanus and Campanus should still
+    // produce finite cusps.
+    const jd: f64 = 2451545.0;
+    const lat = 80.0 * rad_per_deg;
+    const eps = transforms.meanObliquity(jd);
+    try testing.expectError(error.PolarHouseUndefined, compute(.placidus, jd, lat, 0, eps));
+
+    const h_r = try compute(.regiomontanus, jd, lat, 0, eps);
+    const h_c = try compute(.campanus, jd, lat, 0, eps);
+    for (h_r.cusps) |c| try testing.expect(!std.math.isNan(c) and c >= 0 and c < std.math.tau);
+    for (h_c.cusps) |c| try testing.expect(!std.math.isNan(c) and c >= 0 and c < std.math.tau);
 }
 
 /// Counterclockwise angular distance from a to b, in [0, 2π).
