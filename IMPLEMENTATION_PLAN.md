@@ -185,7 +185,51 @@ adjusted to reflect physics.
 
 **Deliverables**: `src/astrology/{houses,aspects}.zig`, `src/c_api.zig`, `include/openeph.h`, astro-cli PR removing SE.
 
-**Status**: Not Started
+**Status**: Partial — houses + aspects done; C ABI + astro-cli migration remain.
+
+**What's done**:
+- `src/sidereal.zig` — GMST/LMST via Meeus 12.4 (mean sidereal time).
+  Apparent (nutation-corrected) waits on Stage 4.
+- `src/houses.zig` — all seven planned systems (Whole Sign, Equal,
+  Porphyry, Placidus, Koch, Regiomontanus, Campanus). MC/ASC derived
+  from scratch and documented in module comments. Each system cross-
+  validated against Swiss Ephemeris at J2000 Greenwich to **< 1′**
+  per cusp — the residual ~13″ systematic offset is exactly the
+  equation of equinoxes (SE uses apparent sidereal time; we use mean).
+  Placidus returns `error.PolarHouseUndefined` above the polar circle;
+  Campanus/Regiomontanus work at all sub-polar latitudes as fallbacks.
+- `src/aspects.zig` — nine classical aspects with `separation()` and
+  `detect()` primitives. Deliberately no per-body/per-aspect orb
+  policy — that's an application-level choice.
+- `src/transforms.zig` — added `meanObliquity(jd_tdb)` (IAU 2006 P03)
+  needed by the houses layer.
+
+**Deferred** (for whoever picks this up):
+- **C ABI** — `src/c_api.zig` plus hand-written `include/openeph.h`.
+  The surface to export: `Backend` construction, planet queries,
+  houses, aspects, sidereal time, transforms. Zig → C struct
+  conventions straightforward; the gotcha is lifetime management of
+  the DE file handle across the FFI boundary.
+- **astro-cli migration** — port astro-cli to consume `openeph` as a
+  Zig module, match existing SE-based chart output cusp-for-cusp
+  within documented tolerance, delete `vendor/swisseph/`. The
+  mean-vs-apparent ST gap will show up here as a ~0.01° drift on
+  every cusp vs the old SE output — fix path is Stage 4 nutation,
+  or document the tolerance and move on.
+- **Slim DE range file** — 98 MB DE440 → ~5 MB 1800-2200 subset,
+  carried over from Stage 1.
+
+**Carry-forward notes**:
+- Houses accept `jd_ut1`; ephemeris backends take `jd_tdb`. Astro-cli
+  will need a ΔT table (or IERS-derived ΔUT1 for ≤ 1″ precision,
+  though for astrology the simpler ΔT is fine). Likely lives in
+  astro-cli, not openeph — the library just documents which time
+  scale each function expects.
+- Standard Placidus convention: opposite cusps are antipodal on the
+  ecliptic (so cusp 5 = cusp 11 + 180° exactly, etc.). Strictly,
+  each could be solved independently from the west quadrant; the
+  antipodal simplification matches SE/astro.com output and all
+  published astrology charts.
 
 ---
 
