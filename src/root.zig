@@ -7,6 +7,11 @@ pub const de = @import("de.zig");
 pub const vsop87 = @import("vsop87.zig");
 pub const transforms = @import("transforms.zig");
 pub const backend = @import("backend.zig");
+pub const moon = @import("moon.zig");
+
+comptime {
+    _ = @import("moon_de_test.zig");
+}
 
 pub const Backend = backend.Backend;
 pub const Planet = backend.Planet;
