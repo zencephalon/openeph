@@ -8,6 +8,7 @@ pub const vsop87 = @import("vsop87.zig");
 pub const transforms = @import("transforms.zig");
 pub const backend = @import("backend.zig");
 pub const moon = @import("moon.zig");
+pub const pluto = @import("pluto.zig");
 
 comptime {
     _ = @import("moon_de_test.zig");
