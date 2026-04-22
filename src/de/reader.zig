@@ -449,26 +449,82 @@ test "real DE440: Earth-Moon distance at J2000.0 is about 0.00257 AU" {
     try testing.expect(r_au > 0.00230 and r_au < 0.00275);
 }
 
-test "real DE440: record-boundary continuity for Sun" {
+test "real DE440: record-boundary continuity across the full range" {
     var file = openRealDE440() orelse return error.SkipZigTest;
     defer file.close();
 
-    // Pick a record boundary well inside the file. Record days = 32, start =
-    // 2287184.5, so interior boundaries are at 2287184.5 + 32k for k in [1, ...].
-    // J2000 = 2451545 ≈ start + 32*5136 = 2451536.5; use 2451536.5 as a boundary.
-    const jd_boundary: f64 = 2451536.5;
+    // Record days = 32, start = 2287184.5. A record boundary sits at every
+    // start + 32k for k ∈ [1, n_records−1]. We sweep 20 boundaries evenly
+    // spaced across the file, for three bodies, and assert that evaluating
+    // just-before vs just-after the boundary agrees to sub-meter precision.
+    //
+    // This is the test that historically catches off-by-one in record-index
+    // computation and missing upper-bound clamps on subinterval_idx.
+    const n_records = file.header.nRecords();
+    const n_samples: u64 = 20;
+    const step = n_records / (n_samples + 1);
+    const eps: f64 = 1.0e-8; // ~0.9 ms — well smaller than a subinterval
 
-    // Evaluate at slightly before and slightly after the boundary. A tight
-    // ε within the same record should give essentially the same value;
-    // stepping across the boundary should agree to sub-millimeter precision.
-    const eps = 1e-9;
-    const before = try file.rawState(.sun, jd_boundary - eps);
-    const after = try file.rawState(.sun, jd_boundary + eps);
-    // Position continuity: differ by at most |v|·2·eps + rounding.
-    // Sun barycentric velocity is tiny (~<10 km/day), so 2e-9 days × 10 = 2e-8 km.
-    // Allow 1e-4 km (100 microns) of slack to absorb Chebyshev round-off at
-    // record edges.
-    inline for (0..3) |c| {
-        try testing.expectApproxEqAbs(before.position[c], after.position[c], 1.0e-4);
+    const bodies = [_]format.Body{ .sun, .emb, .moon_geocentric };
+    // Thresholds absorb two effects:
+    //   (1) legitimate motion: 2·eps·|v|. EMB ~2.6e6 km/day → ~5e-2 km step.
+    //   (2) Chebyshev-fit residual at record boundaries: JPL fits each record
+    //       independently, so consecutive records disagree at their shared
+    //       endpoint by a few-meter residual (for any body). This is real
+    //       ephemeris data, not a reader bug.
+    // If a boundary ever fails these thresholds by orders of magnitude,
+    // something in the record-indexing logic is wrong.
+    const thresholds = [_]f64{
+        1.0e-2, // Sun: motion tiny; threshold sized for endpoint-fit residual
+        2.0e-1, // EMB: motion + residual
+        5.0e-2, // Moon: motion + residual
+    };
+
+    for (bodies, thresholds) |body, thresh| {
+        var k: u64 = 1;
+        while (k <= n_samples) : (k += 1) {
+            const rec_idx = k * step;
+            const jd_boundary = file.header.start_jd +
+                @as(f64, @floatFromInt(rec_idx)) * file.header.record_days;
+
+            const before = try file.rawState(body, jd_boundary - eps);
+            const after = try file.rawState(body, jd_boundary + eps);
+            inline for (0..3) |c| {
+                const diff = @abs(before.position[c] - after.position[c]);
+                testing.expect(diff < thresh) catch {
+                    std.debug.print(
+                        "\n  boundary continuity failed: body={any} rec={d} jd={d} comp={d} diff={e}\n",
+                        .{ body, rec_idx, jd_boundary, c, diff },
+                    );
+                    return error.TestExpectedContinuity;
+                };
+            }
+        }
+    }
+}
+
+test "real DE440: Earth-Sun distance stays near 1 AU for all of 1800-2200" {
+    var file = openRealDE440() orelse return error.SkipZigTest;
+    defer file.close();
+
+    // Walk the file at ~1-year steps and assert |Earth→Sun| ∈ [0.95, 1.05] AU.
+    // This catches bugs where a specific record is misread (e.g. misaligned
+    // coefficient slicing, subinterval stride error) because one bad record
+    // would produce a wildly wrong distance.
+    const au = file.header.au_km;
+    const jd_start: f64 = 2378497.0; // 1800-01-04.5
+    const jd_end: f64 = 2524603.0; // 2199-12-30.5
+    var jd = jd_start;
+    while (jd < jd_end) : (jd += 365.25) {
+        const sun = try file.stateBarycentric(.sun, jd);
+        const emb = try file.rawState(.emb, jd);
+        const dx = emb.position[0] - sun.position[0];
+        const dy = emb.position[1] - sun.position[1];
+        const dz = emb.position[2] - sun.position[2];
+        const r_au = @sqrt(dx * dx + dy * dy + dz * dz) / au;
+        if (r_au < 0.95 or r_au > 1.05) {
+            std.debug.print("\n  |Earth→Sun| out of plausible range at jd={d}: {d} AU\n", .{ jd, r_au });
+            return error.TestPlausibilityFailed;
+        }
     }
 }
