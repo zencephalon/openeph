@@ -1,0 +1,9 @@
+zig-out/
+.zig-cache/
+
+# Large binary ephemeris artifacts — not committed, downloaded/built locally.
+# See docs for provenance. Tests that depend on them are gated behind a
+# presence check so CI without data still passes.
+ephe/*
+!ephe/.gitkeep
+!ephe/README.md

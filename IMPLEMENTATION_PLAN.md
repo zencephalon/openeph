@@ -1,0 +1,161 @@
+# openeph — Open-source astrology ephemeris
+
+A zero-licensing-fee replacement for Swiss Ephemeris, tuned for astrology (arcsecond accuracy is plenty, arcminute is often enough). Written in Zig with a clean C ABI so any language can consume it.
+
+**License target:** MIT or Apache 2.0 (the whole point — commercial-friendly).
+**Accuracy target:** ~1 arcsecond for major planets, ~arcsecond for Moon, ~arcminute for Chiron/asteroids. Validated against JPL Horizons.
+**Date range target:** 1800–2200 for v1 (covers all living humans and foreseeable natal work). Extendable later.
+
+## Architecture
+
+```
+┌─────────────────────────────────────────┐
+│ Astrology layer — houses, aspects       │  pure math
+├─────────────────────────────────────────┤
+│ Derived bodies — nodes, Lilith, Chiron  │
+├─────────────────────────────────────────┤
+│ Transform layer — precession, nutation, │
+│ aberration, light-time, geo/ecliptic    │
+├─────────────────────────────────────────┤
+│ Ephemeris backend (interface):          │
+│   • Analytical: VSOP87 + ELP2000        │  zero data files
+│   • JPL: DE440 Chebyshev reader         │  opt-in, higher accuracy
+└─────────────────────────────────────────┘
+```
+
+Build order is **reverse of shipping order**: build the JPL reader first so it can serve as the test oracle for the analytical backend.
+
+---
+
+## Stage 1: Project scaffold + JPL DE reader (oracle)
+**Goal**: Zig library project builds cleanly. Reader parses JPL DE440 binary format and returns barycentric cartesian positions for Sun/Earth/Moon matching JPL Horizons to ≤ 1e-9 AU.
+
+**Success criteria**:
+- `zig build test` passes
+- Chebyshev interpolation unit tests pass against hand-computed values
+- DE440 reader pulls positions that round-trip against a fixture of 20+ Horizons-verified test vectors spanning 1800–2200
+- `zig build` produces a static library + example binary
+
+**Tests**:
+- Chebyshev polynomial evaluation at known points
+- DE header parsing (GROUP 1010/1030/1040/1041/1050)
+- Record-boundary interpolation (the boundary-between-records case is historically buggy)
+- Horizons fixture match for Sun, Moon, Earth-Moon barycenter at 10 dates across 1800–2200
+
+**Deliverables**: `src/de/*.zig`, `src/cheby.zig`, `test-fixtures/horizons/*.json`, downloadable DE440 range file 1800–2200 (~5MB) under `ephe/`.
+
+**Status**: Not Started
+
+---
+
+## Stage 2: VSOP87 analytical backend
+**Goal**: Zero-data-file backend computes heliocentric ecliptic positions of Mercury–Neptune matching the Stage 1 DE oracle to ≤ 2 arcseconds across 1800–2200.
+
+**Success criteria**:
+- VSOP87D coefficient tables embedded as `comptime` constants (no runtime loading)
+- Series truncated to astrology-relevant precision (drop terms below ~0.1")
+- All 8 planets validate against DE oracle at ≤ 2" max error across 100+ random dates in range
+- Same interface trait/tagged-union as the DE reader — callers swap backends freely
+
+**Tests**:
+- Each planet at J2000.0 against published VSOP87 reference values
+- Random-date validation against DE oracle (property test with fixed seed)
+- Truncation error budget stays within target
+
+**Deliverables**: `src/vsop87/*.zig` with per-planet coefficient files, `src/ephemeris.zig` backend interface, error-budget doc.
+
+**Status**: Not Started
+
+---
+
+## Stage 3: Moon, Pluto, and derived bodies
+**Goal**: Complete the body set astrologers actually use. Moon via ELP2000-82B (truncated), Pluto via Standish analytical formula (1885–2099), lunar nodes and apsides derived, Chiron + Black Moon Lilith.
+
+**Success criteria**:
+- Moon position ≤ 3" vs DE oracle across range
+- Pluto ≤ 5" vs DE oracle across 1885–2099 (Standish's stated range)
+- Mean node, true node, mean apogee (Black Moon Lilith mean), oscillating apogee (BML true) — all within 1" of SE equivalents on fixture dates
+- Chiron via Keplerian + Jupiter/Saturn perturbation ≤ 1 arcminute accuracy (astrology-fine)
+
+**Tests**:
+- Moon fixture match (ELP2000 is where analytical approaches hurt most — watch this)
+- Pluto boundary behavior near 1885 and 2099 edges
+- Chiron against JPL Horizons orbital elements
+- Node: derivative-of-Moon check (sign of d(node)/dt for mean is negative, ~19.3°/yr)
+
+**Deliverables**: `src/elp2000/*.zig`, `src/pluto_standish.zig`, `src/derived/{nodes,lilith,chiron}.zig`.
+
+**Status**: Not Started
+
+---
+
+## Stage 4: Coordinate transforms
+**Goal**: Convert the raw ephemeris output (ICRF barycentric cartesian) into what astrology actually displays (apparent geocentric ecliptic-of-date longitude). IAU 2006 precession + IAU 2000B nutation short-series (no data files).
+
+**Success criteria**:
+- Precession + nutation match IAU reference values to sub-arcsecond
+- Aberration and light-time applied correctly (compare to Horizons "apparent" output, not "astrometric")
+- Full pipeline: DE/VSOP input → apparent geocentric ecliptic longitude matches Horizons to ≤ 2" for planets, ≤ 3" for Moon
+- Obliquity of the ecliptic IAU 2006 formula
+
+**Tests**:
+- Precession against IAU 2006 published test values
+- Nutation against IAU 2000B test values
+- End-to-end apparent-position fixtures from Horizons
+
+**Deliverables**: `src/transforms/{precession,nutation,aberration,light_time,frames}.zig`.
+
+**Status**: Not Started
+
+---
+
+## Stage 5: Astrology layer + astro-cli migration
+**Goal**: Houses, aspects, and a C ABI shim. Migrate `~/prj/astro-cli` to use `openeph` instead of Swiss Ephemeris. Delete `vendor/swisseph/`.
+
+**Success criteria**:
+- All house systems astro-cli currently supports (W, P, K, E, C, R, O) implemented and matching SE output to ≤ 1" in ordinary cases (Placidus polar edge cases documented)
+- Aspect engine with configurable orbs matches current astro-cli behavior
+- C ABI header (`openeph.h`) generated, callable from C/Python/JS via FFI
+- `astro-cli` links `openeph` as a Zig module, all existing astro-cli outputs match pre-migration output to documented tolerance
+- `astro-cli/vendor/swisseph/` removed, SE dependency gone
+
+**Tests**:
+- House cusp fixtures for each system at multiple latitudes (including polar edge)
+- Aspect detection regression tests against prior astro-cli JSON output
+- astro-cli end-to-end: all `charts/*.md` charts produce bit-identical-or-tolerated output pre/post migration
+
+**Deliverables**: `src/astrology/{houses,aspects}.zig`, `src/c_api.zig`, `include/openeph.h`, astro-cli PR removing SE.
+
+**Status**: Not Started
+
+---
+
+## Out of scope for v1 (parking lot)
+
+- Minor asteroids beyond Chiron (Ceres/Pallas/Juno/Vesta are doable with same Keplerian approach — stage 6 if wanted)
+- Eris, Sedna, Centaurs
+- Fixed stars
+- Heliacal risings, eclipses, solar/lunar returns (all pure math on top of the ephemeris — add as needed)
+- Arabic parts, hermetic lots
+- Uranian/Hamburg points
+- Date range beyond 1800–2200
+
+## Key references (all reimplementable, public science)
+
+- Moshier, `aa.c` (public domain) — original analytical implementation
+- Bretagnon & Francou 1988 — VSOP87 theory paper
+- Chapront-Touzé & Chapront — ELP2000-82B
+- Standish 1990 — Pluto analytical formula
+- IAU SOFA library — reference C impl of transforms (BSD-ish with attribution)
+- USNO Circular 179 — IAU 2000/2006 models
+- JPL SSD — DE440 file format, Horizons for validation, Small-Body DB for orbital elements
+- Meeus, *Astronomical Algorithms* — canonical textbook
+- `jplephem` (Brandon Rhodes, MIT) — clean Chebyshev reader to study
+
+## Decisions locked in
+
+- **Language**: Zig, with C ABI for bindings
+- **License**: MIT (final choice deferred to stage 5 when it hits the repo)
+- **Data files**: analytical default (zero files), JPL DE opt-in with truncated range file
+- **Build oracle first**: Stage 1 is JPL reader so later stages have ground truth
+- **Scope**: 10 classical + nodes + Lilith + Chiron. Hold the line until v1 ships.
