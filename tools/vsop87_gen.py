@@ -213,6 +213,7 @@ def emit_root() -> str:
     lines.append("    // Hand-maintained imports for tests living alongside")
     lines.append("    // generated modules. Add new test files here.")
     lines.append("    _ = @import(\"vsop87/reference_test.zig\");")
+    lines.append("    _ = @import(\"vsop87/de_comparison_test.zig\");")
     lines.append("}")
     lines.append("")
     return "\n".join(lines)

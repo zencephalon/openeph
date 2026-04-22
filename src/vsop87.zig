@@ -51,4 +51,5 @@ comptime {
     // Hand-maintained imports for tests living alongside
     // generated modules. Add new test files here.
     _ = @import("vsop87/reference_test.zig");
+    _ = @import("vsop87/de_comparison_test.zig");
 }
