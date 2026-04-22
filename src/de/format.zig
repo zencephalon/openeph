@@ -112,7 +112,16 @@ pub const Header = struct {
     /// Per-body coefficient layout. Index by `Body.iptIndex()`.
     ipt: [n_ipt_entries]IPTEntry,
 
-    /// Number of f64 words in a data record — derived from IPT.
+    /// Number of f64 words in a data record. All records in a DE file are the
+    /// same size, so this is also the size of the header record. We take the
+    /// max of (IPT-implied data extent) and (bytes needed for the header
+    /// metadata — fixed prefix plus CNAM2 continuation for NCON > 400),
+    /// rounded up to an 8-byte boundary.
+    ///
+    /// In a real DE440 the IPT extent (1018 words, 8144 bytes) dominates; in
+    /// a minimal synthetic file the header prefix dominates. Either way this
+    /// matches the JPL-declared KSIZE/2 for all the ephemeris versions we've
+    /// checked (DE405/421/430/440).
     pub fn ncoeff(self: Header) u32 {
         var max_end: u32 = 2; // the [start_jd, end_jd] pair
         for (self.ipt) |e| {
@@ -120,6 +129,13 @@ pub const Header = struct {
             const end = e.offset_words - 1 + e.wordsPerRecord();
             if (end > max_end) max_end = end;
         }
+        const cnam2_bytes: u32 = if (self.n_constants > 400)
+            (self.n_constants - 400) * 6
+        else
+            0;
+        const header_bytes: u32 = @as(u32, @intCast(offset_cnam2)) + cnam2_bytes;
+        const header_words: u32 = (header_bytes + 7) / 8;
+        if (header_words > max_end) max_end = header_words;
         return max_end;
     }
 

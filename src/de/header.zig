@@ -150,8 +150,9 @@ test "parse synthetic header: IPT for EMB and nRecords/ncoeff" {
 
     // One record covers exactly 32 days of (end - start).
     try testing.expectEqual(@as(u64, 1), h.nRecords());
-    // ncoeff = max(offset + words - 1) = 3 + 78 - 1 = 80
-    try testing.expectEqual(@as(u32, 80), h.ncoeff());
+    // ncoeff = max(IPT extent = 80, header_words = 357). With only EMB
+    // populated and NCON < 400, header metadata drives the record size.
+    try testing.expectEqual(@as(u32, 357), h.ncoeff());
 }
 
 test "parse: reject missing JPL magic" {

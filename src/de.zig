@@ -4,10 +4,13 @@
 
 pub const format = @import("de/format.zig");
 pub const header = @import("de/header.zig");
+pub const reader = @import("de/reader.zig");
 
 pub const Body = format.Body;
 pub const Header = format.Header;
 pub const IPTEntry = format.IPTEntry;
+pub const File = reader.File;
+pub const State = reader.State;
 
 test {
     @import("std").testing.refAllDecls(@This());
