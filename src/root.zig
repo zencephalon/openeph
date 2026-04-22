@@ -11,6 +11,7 @@ pub const moon = @import("moon.zig");
 pub const moon_points = @import("moon_points.zig");
 pub const pluto = @import("pluto.zig");
 pub const sidereal = @import("sidereal.zig");
+pub const houses = @import("houses.zig");
 
 comptime {
     _ = @import("moon_de_test.zig");

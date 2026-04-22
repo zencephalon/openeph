@@ -17,6 +17,24 @@ pub const rad_per_arcsec: f64 = 1.0 / arcsec_per_rad;
 /// 84381.406″ → radians.
 pub const obliquity_j2000_rad: f64 = 84381.406 * rad_per_arcsec;
 
+/// Mean obliquity of the ecliptic at `jd_tdb`, IAU 2006 (Capitaine et al.
+/// 2003) polynomial. Radians.
+///
+/// Good to microarcsecond over ±1000 years from J2000. For houses, this
+/// is the ε that rotates equatorial RA into ecliptic longitude. Strict
+/// "apparent" obliquity would add nutation (Δε) — deferred to Stage 4.
+pub fn meanObliquity(jd_tdb: f64) f64 {
+    const T = (jd_tdb - 2451545.0) / 36525.0;
+    // Arcseconds; IAU 2006 P03 coefficients (Hilton et al. 2006 Table 1).
+    const eps_as = 84381.406 -
+        46.836769 * T -
+        0.0001831 * T * T +
+        0.00200340 * T * T * T -
+        5.76e-7 * T * T * T * T -
+        4.34e-8 * T * T * T * T * T;
+    return eps_as * rad_per_arcsec;
+}
+
 /// Rotate a cartesian vector by angle θ about the X axis: (y, z) spins,
 /// x stays fixed. Positive θ carries +y toward +z.
 pub fn rotateX(v: [3]f64, theta: f64) [3]f64 {
@@ -139,6 +157,20 @@ test "cartesianToSpherical: axis unit vectors" {
         try testing.expectApproxEqAbs(std.math.pi / 2.0, s.B, 1e-15);
         try testing.expectApproxEqAbs(@as(f64, 2), s.R, 1e-15);
     }
+}
+
+test "meanObliquity: J2000 matches constant" {
+    try testing.expectApproxEqAbs(obliquity_j2000_rad, meanObliquity(2451545.0), 1.0e-15);
+}
+
+test "meanObliquity: decreases ~46.8″/century" {
+    const eps_j2000 = meanObliquity(2451545.0);
+    const eps_j2100 = meanObliquity(2451545.0 + 36525.0);
+    const d_as = (eps_j2000 - eps_j2100) * arcsec_per_rad;
+    // Linear term is 46.836769″/cy; at T=1 the T² and T³ corrections nudge
+    // the first-difference to 46.8349″. 0.01″ tolerance captures the
+    // leading term while allowing for higher-order corrections.
+    try testing.expectApproxEqAbs(@as(f64, 46.835), d_as, 0.01);
 }
 
 test "precessEclipticJ2000ToDate: identity at J2000" {
